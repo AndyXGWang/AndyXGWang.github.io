@@ -1,0 +1,114 @@
+name: Wake instabox machine
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      INSTABOX_API_URL: https://api.instabox.sh
+      INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+      INSTABOX_MACHINE_ID: ${{ secrets.INSTABOX_MACHINE_ID }}
+      INSTABOX_LEASE: github-actions
+      INSTABOX_LEASE_TTL: "1800"
+
+    steps:
+      - name: Validate configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$INSTABOX_API_KEY" || {
+            echo "::error::Missing repository secret INSTABOX_API_KEY"
+            exit 1
+          }
+          test -n "$INSTABOX_MACHINE_ID" || {
+            echo "::error::Missing repository secret INSTABOX_MACHINE_ID"
+            exit 1
+          }
+
+      - name: Renew lease or wake machine
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          api_request() {
+            local method="$1"
+            local path="$2"
+            local body="${3:-}"
+            local output_file
+            output_file=$(mktemp)
+
+            if [[ -n "$body" ]]; then
+              curl --fail-with-body --silent --show-error --max-time 30 \
+                --request "$method" \
+                --header "X-API-Key: $INSTABOX_API_KEY" \
+                --header "Content-Type: application/json" \
+                --header "Idempotency-Key: ka-$path-$(date +%s)-$GITHUB_RUN_ID" \
+                --data "$body" \
+                --output "$output_file" \
+                --write-out "%{http_code}" \
+                "$INSTABOX_API_URL$path"
+            else
+              curl --fail-with-body --silent --show-error --max-time 30 \
+                --request "$method" \
+                --header "X-API-Key: $INSTABOX_API_KEY" \
+                --header "Content-Type: application/json" \
+                --header "Idempotency-Key: ka-$path-$(date +%s)-$GITHUB_RUN_ID" \
+                --output "$output_file" \
+                --write-out "%{http_code}" \
+                "$INSTABOX_API_URL$path"
+            fi
+          }
+
+          lease_path="/v1/machines/$INSTABOX_MACHINE_ID/activity-leases/$INSTABOX_LEASE"
+
+          if api_request PUT "$lease_path" "{\"ttlSeconds\":$INSTABOX_LEASE_TTL}" >/dev/null; then
+            echo "Instabox lease renewed."
+            exit 0
+          fi
+
+          echo "Machine is not running; requesting resume."
+          resume_code=$(api_request POST "/v1/machines/$INSTABOX_MACHINE_ID/resume")
+          if [[ "$resume_code" != "200" && "$resume_code" != "202" ]]; then
+            echo "Resume returned HTTP $resume_code; trying start."
+            start_code=$(api_request POST "/v1/machines/$INSTABOX_MACHINE_ID/start")
+            if [[ "$start_code" != "200" && "$start_code" != "202" ]]; then
+              echo "::error::Could not wake instabox machine (resume=$resume_code, start=$start_code)"
+              exit 1
+            fi
+          fi
+
+          running=false
+          for attempt in {1..6}; do
+            sleep 5
+            state_code=$(curl --fail-with-body --silent --show-error --max-time 30 \
+              --header "X-API-Key: $INSTABOX_API_KEY" \
+              --output /tmp/instabox-machine.json \
+              --write-out "%{http_code}" \
+              "$INSTABOX_API_URL/v1/machines/$INSTABOX_MACHINE_ID")
+            if [[ "$state_code" == "200" ]] &&
+              grep -q '"state"[[:space:]]*:[[:space:]]*"running"' /tmp/instabox-machine.json; then
+              running=true
+              break
+            fi
+          done
+
+          if [[ "$running" != "true" ]]; then
+            echo "::error::Instabox machine did not reach running state."
+            exit 1
+          fi
+
+          if api_request PUT "$lease_path" "{\"ttlSeconds\":$INSTABOX_LEASE_TTL}" >/dev/null; then
+            echo "Instabox machine woke and lease renewed."
+          else
+            echo "::error::Instabox machine woke but the lease renewal failed."
+            exit 1
+          fi
