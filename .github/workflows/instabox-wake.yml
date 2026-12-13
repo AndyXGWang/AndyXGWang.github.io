@@ -47,7 +47,7 @@ jobs:
             output_file=$(mktemp)
 
             if [[ -n "$body" ]]; then
-              curl --fail-with-body --silent --show-error --max-time 30 \
+              curl --silent --show-error --max-time 30 \
                 --request "$method" \
                 --header "X-API-Key: $INSTABOX_API_KEY" \
                 --header "Content-Type: application/json" \
@@ -57,10 +57,9 @@ jobs:
                 --write-out "%{http_code}" \
                 "$INSTABOX_API_URL$path"
             else
-              curl --fail-with-body --silent --show-error --max-time 30 \
+              curl --silent --show-error --max-time 30 \
                 --request "$method" \
                 --header "X-API-Key: $INSTABOX_API_KEY" \
-                --header "Content-Type: application/json" \
                 --header "Idempotency-Key: ka-$path-$(date +%s)-$GITHUB_RUN_ID" \
                 --output "$output_file" \
                 --write-out "%{http_code}" \
@@ -89,7 +88,7 @@ jobs:
           running=false
           for attempt in {1..6}; do
             sleep 5
-            state_code=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            state_code=$(curl --silent --show-error --max-time 30 \
               --header "X-API-Key: $INSTABOX_API_KEY" \
               --output /tmp/instabox-machine.json \
               --write-out "%{http_code}" \
