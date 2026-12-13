@@ -69,7 +69,8 @@ jobs:
 
           lease_path="/v1/machines/$INSTABOX_MACHINE_ID/activity-leases/$INSTABOX_LEASE"
 
-          if api_request PUT "$lease_path" "{\"ttlSeconds\":$INSTABOX_LEASE_TTL}" >/dev/null; then
+          lease_code=$(api_request PUT "$lease_path" "{\"ttlSeconds\":$INSTABOX_LEASE_TTL}")
+          if [[ "$lease_code" == "200" || "$lease_code" == "201" || "$lease_code" == "202" || "$lease_code" == "204" ]]; then
             echo "Instabox lease renewed."
             exit 0
           fi
@@ -105,7 +106,8 @@ jobs:
             exit 1
           fi
 
-          if api_request PUT "$lease_path" "{\"ttlSeconds\":$INSTABOX_LEASE_TTL}" >/dev/null; then
+          lease_code=$(api_request PUT "$lease_path" "{\"ttlSeconds\":$INSTABOX_LEASE_TTL}")
+          if [[ "$lease_code" == "200" || "$lease_code" == "201" || "$lease_code" == "202" || "$lease_code" == "204" ]]; then
             echo "Instabox machine woke and lease renewed."
           else
             echo "::error::Instabox machine woke but the lease renewal failed."
